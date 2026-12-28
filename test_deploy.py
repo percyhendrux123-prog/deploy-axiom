@@ -89,13 +89,13 @@ class DeployTest(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(signal, "SIGPIPE"), "POSIX pipes")
     def test_closed_pipe_leaves_no_traceback(self):
-        p = subprocess.Popen([sys.executable, str(HERE / "deploy.py"), "axiom", "--fast"],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        p.stdout.close()  # the reader is gone before the first line is written
-        err = p.stderr.read()
-        p.stderr.close()
-        self.assertEqual(p.wait(timeout=30), 1)
-        self.assertEqual(err, b"")
+        for args in (["axiom", "--fast"], ["--fast"], ["other"]):
+            p = subprocess.Popen([sys.executable, str(HERE / "deploy.py"), *args],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            p.stdout.close()  # the reader is gone before the first line is written
+            err = p.stderr.read()
+            p.stderr.close()
+            self.assertEqual((p.wait(timeout=30), err), (1, b""), args)
 
 
 if __name__ == "__main__":

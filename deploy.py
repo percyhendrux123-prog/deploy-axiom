@@ -86,7 +86,9 @@ def main(argv=None):
 
 def cli():
     try:
-        return main()
+        code = main()
+        sys.stdout.flush()  # here, where a closed pipe is handled, not at interpreter exit
+        return code
     except KeyboardInterrupt:
         return 130
     except BrokenPipeError:
