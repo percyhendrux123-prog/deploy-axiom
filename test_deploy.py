@@ -1,8 +1,12 @@
+import ast
 import io
+import os
+import signal
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
@@ -42,6 +46,56 @@ class DeployTest(unittest.TestCase):
             self.assertNotIn(bad, src)
         buf = io.StringIO()
         self.assertEqual(deploy.deploy(fast=True, out=buf), 0)
+
+    def test_imports_stay_local(self):
+        tree = ast.parse((HERE / "deploy.py").read_text())
+        names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names |= {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                names.add(node.module)
+            elif isinstance(node, ast.Name):
+                self.assertNotIn(node.id, ("__import__", "eval", "exec", "open"))
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os":
+                self.assertIn(node.attr, ("environ", "open", "dup2", "devnull", "O_WRONLY"))
+        self.assertEqual(names, {"os", "sys", "time"})
+
+    def test_readme_shows_what_it_prints(self):
+        readme = (HERE / "README.md").read_text(encoding="utf-8")
+        shown = readme.split("What it prints:\n\n```\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(run("axiom", "--fast").stdout, shown)
+
+    def test_fast_is_what_skips_the_pauses(self):
+        for fast, slept in ((True, False), (False, True)):
+            with mock.patch("time.sleep") as sleep:
+                deploy.deploy(fast=fast, out=io.StringIO())
+            self.assertEqual(sleep.called, slept, fast)
+
+    def test_color_only_on_a_willing_terminal(self):
+        class Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        for env, colored in (({"TERM": "xterm"}, True), ({"NO_COLOR": "1"}, False), ({"TERM": "dumb"}, False)):
+            out = Tty()
+            with mock.patch.dict(os.environ, env, clear=True):
+                deploy.deploy(fast=True, out=out)
+            self.assertEqual("\033[" in out.getvalue(), colored, env)
+
+    def test_ctrl_c_exits_quietly(self):
+        with mock.patch.object(deploy, "main", side_effect=KeyboardInterrupt):
+            self.assertEqual(deploy.cli(), 130)
+
+    @unittest.skipUnless(hasattr(signal, "SIGPIPE"), "POSIX pipes")
+    def test_closed_pipe_leaves_no_traceback(self):
+        for args in (["axiom", "--fast"], ["--fast"], ["other"]):
+            p = subprocess.Popen([sys.executable, str(HERE / "deploy.py"), *args],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            p.stdout.close()  # the reader is gone before the first line is written
+            err = p.stderr.read()
+            p.stderr.close()
+            self.assertEqual((p.wait(timeout=30), err), (1, b""), args)
 
 
 if __name__ == "__main__":
